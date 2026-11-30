@@ -7,8 +7,8 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4o-mini"
     groq_api_key: str = ""
     gemini_api_key: str = ""
-    groq_model: str = "qwen/qwen3.8-27b"
-    gemini_model: str = "gemini-3.5-flash"
+    groq_model: str = "openai/gpt-oss-120b"
+    gemini_model: str = "gemini-4-hydrogen"
     mongodb_uri: str = ""
     mongodb_database: str = "resume_matcher"
     # Comma-separated list of allowed browser origins.

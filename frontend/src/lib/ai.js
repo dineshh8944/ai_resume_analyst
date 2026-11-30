@@ -1,90 +1,38 @@
-// LLM Integration Layer supporting Groq, Google Gemini, and OpenAI with direct browser fetch & backend fallback.
+// AI requests go through the backend so provider credentials never enter the browser.
 import { aiBackend } from './api.js'
 
-export const PROVIDERS = {
-  groq: {
-    id: 'groq',
-    name: 'Groq',
-    description: 'Ultra fast inference, free rate limits',
-    endpoint: 'https://api.groq.com/openai/v1/chat/completions',
-    defaultModel: 'qwen/qwen3.8-27b',
-    models: [
-      { id: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B', note: 'Fastest & high quality (Recommended)' },
-      { id: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B', note: 'Deep reasoning model' },
-      { id: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B', note: 'Fast lightweight model' },
-    ],
-  },
-  gemini: {
-    id: 'gemini',
-    name: 'Google Gemini',
-    description: 'Google AI Studio, generous limits',
-    endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
-    defaultModel: 'gemini-3.5-flash',
-    models: [
-      { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash', note: 'Fast & accurate (Recommended)' },
-      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite', note: 'Ultra lightweight' },
-      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', note: 'Latest preview model' },
-    ],
-  },
-  openai: {
-    id: 'openai',
-    name: 'OpenAI',
-    description: 'Requires funded OpenAI API credit',
-    endpoint: 'https://api.openai.com/v1/chat/completions',
-    defaultModel: 'gpt-4o-mini',
-    models: [
-      { id: 'gpt-4o-mini', label: 'GPT-4o Mini', note: 'Fast & efficient' },
-      { id: 'gpt-4o', label: 'GPT-4o', note: 'Flagship model' },
-      { id: 'gpt-4.1-mini', label: 'GPT-4.1 Mini', note: 'Custom preview' },
-    ],
-  },
-}
-
 export const MODELS = [
-  { id: 'auto', label: 'Auto (Best Working API)', provider: 'auto', note: 'Groq -> Gemini -> OpenAI' },
-  { id: 'groq:qwen/qwen3.8-27b', label: 'Groq: Qwen 3.8 27B', provider: 'groq', model: 'qwen/qwen3.8-27b', note: 'Ultra fast' },
-  { id: 'groq:openai/gpt-oss-120b', label: 'Groq: GPT-OSS 120B', provider: 'groq', model: 'openai/gpt-oss-120b', note: 'High reasoning' },
-  { id: 'gemini:gemini-3.5-flash', label: 'Gemini: 3.5 Flash', provider: 'gemini', model: 'gemini-3.5-flash', note: 'Google AI Studio' },
-  { id: 'gemini:gemini-3.5-flash-lite', label: 'Gemini: 3.5 Flash Lite', provider: 'gemini', model: 'gemini-3.5-flash-lite', note: 'Lightweight' },
-  { id: 'openai:gpt-4o-mini', label: 'OpenAI: GPT-4o Mini', provider: 'openai', model: 'gpt-4o-mini', note: 'Requires OpenAI credits' },
+  { id: 'auto',                         label: 'Auto (Best Working API)', provider: 'auto', note: 'Groq -> Gemini -> OpenAI' },
+  { id: 'groq:openai/gpt-oss-120b',     label: 'Groq: GPT OSS 120B',      provider: 'groq', model: 'openai/gpt-oss-120b' },
+  { id: 'groq:openai/gpt-oss-20b',      label: 'Groq: GPT OSS 20B',       provider: 'groq', model: 'openai/gpt-oss-20b' },
+  { id: 'gemini:gemini-4-hydrogen',     label: 'Gemini: 4 Hydrogen',      provider: 'gemini', model: 'gemini-4-hydrogen' },
+  { id: 'openai:gpt-4o-mini',           label: 'OpenAI: GPT-4o Mini',     provider: 'openai', model: 'gpt-4o-mini' },
+  { id: 'openai:gpt-4o',                label: 'OpenAI: GPT-4o',          provider: 'openai', model: 'gpt-4o' },
 ]
 
-export const DEFAULT_CONFIG = {
-  provider: 'auto', // 'auto' | 'groq' | 'gemini' | 'openai'
-  groqKey: import.meta.env.VITE_GROQ_API_KEY || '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',
-  groqModel: import.meta.env.VITE_GROQ_MODEL || 'qwen/qwen3.8-27b',
-  geminiKey: import.meta.env.VITE_GEMINI_API_KEY || 'AQ.Ab8RN6JfCJ9ndbqEcxQ3Zfv92vFelRlDI66z2kNRfeN8XQk7Bg',
-  geminiModel: import.meta.env.VITE_GEMINI_MODEL || 'gemini-3.5-flash',
-  openaiKey: import.meta.env.VITE_OPENAI_API_KEY || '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',
-  openaiModel: import.meta.env.VITE_OPENAI_MODEL || 'gpt-4o-mini',
-}
-
 const CONFIG_KEY = 'resume-ai:llm-config:v1'
+const PROVIDER_IDS = ['auto', 'groq', 'gemini', 'openai']
 
 export function getStoredConfig() {
   try {
-    const raw = localStorage.getItem(CONFIG_KEY)
-    if (!raw) return { ...DEFAULT_CONFIG }
-    const parsed = JSON.parse(raw)
-    return { ...DEFAULT_CONFIG, ...parsed }
+    const stored = JSON.parse(localStorage.getItem(CONFIG_KEY) || '{}')
+    const provider = PROVIDER_IDS.includes(stored.provider) ? stored.provider : 'auto'
+    localStorage.setItem(CONFIG_KEY, JSON.stringify({ provider }))
+    return { provider }
   } catch {
-    return { ...DEFAULT_CONFIG }
+    try { localStorage.removeItem(CONFIG_KEY) } catch { /* private mode */ }
+    return { provider: 'auto' }
   }
 }
 
 export function saveStoredConfig(cfg) {
-  try {
-    localStorage.setItem(CONFIG_KEY, JSON.stringify(cfg))
-  } catch (e) {
-    console.error('Failed to save config to localStorage', e)
-  }
+  const provider = PROVIDER_IDS.includes(cfg?.provider) ? cfg.provider : 'auto'
+  try { localStorage.setItem(CONFIG_KEY, JSON.stringify({ provider })) } catch (e) { console.error('Failed to save settings', e) }
 }
 
 export function resetStoredConfig() {
-  try {
-    localStorage.removeItem(CONFIG_KEY)
-  } catch { /* noop */ }
-  return { ...DEFAULT_CONFIG }
+  try { localStorage.removeItem(CONFIG_KEY) } catch { /* private mode */ }
+  return { provider: 'auto' }
 }
 
 /** Error normalizer */
@@ -93,164 +41,21 @@ export function errText(e) {
   let m = typeof e === 'string' ? e : e?.error?.message || e?.message || (typeof e?.error === 'string' ? e.error : '') || ''
   if (!m) { try { m = JSON.stringify(e) } catch { m = String(e) } }
   const l = String(m).toLowerCase()
-  if (/quota|credit|insufficient|balance/.test(l)) {
-    return `AI quota / credit limit reached (${m}). Try switching to Groq or Gemini in API Settings, or add credits.`
-  }
-  if (/401|auth|unauthor|api.?key|invalid.?key/.test(l)) {
-    return `Invalid or unauthorized API key (${m}). Click "API Settings" in the header to update your API key.`
-  }
-  if (/503|unavailable|demand|capacity/.test(l)) {
-    return `Provider is temporarily busy (${m}). Automatically switching to a backup model, or try again in a few moments.`
-  }
+  if (/quota|credit|insufficient|balance/.test(l))
+    return `AI quota / credit limit reached (${m}). Try another configured provider, or add credits.`
+  if (/401|auth|unauthor|api.?key|invalid.?key/.test(l))
+    return `The backend provider key is invalid or unauthorized (${m}). Update it in backend/.env and restart the backend.`
+  if (/503|unavailable|demand|capacity/.test(l))
+    return `Provider temporarily busy (${m}). Switching to a backup model, or try again shortly.`
   return `AI error: ${m}`
 }
 
-/** Test an API key and model connection */
-export async function testProviderConnection(providerId, apiKey, modelId) {
-  const p = PROVIDERS[providerId]
-  if (!p) return { success: false, error: 'Unknown provider' }
-  const key = (apiKey || '').trim()
-  if (!key) return { success: false, error: 'API key is required' }
-  const model = modelId || p.defaultModel
-
-  try {
-    const res = await fetch(p.endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${key}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: 'user', content: 'Say OK' }],
-        max_tokens: 5,
-      }),
-      signal: AbortSignal.timeout(15000),
-    })
-
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      const msg = data.error?.message || data.error?.[0]?.message || `HTTP ${res.status}: ${JSON.stringify(data)}`
-      return { success: false, error: msg }
-    }
-    return { success: true, message: `Connected to ${p.name} (${model}) successfully!` }
-  } catch (err) {
-    return { success: false, error: err.message || 'Connection failed or timed out' }
-  }
-}
-
-/** Direct call to an OpenAI-compatible endpoint */
-async function callDirect(endpoint, apiKey, model, prompt, temperature, jsonFormat = true) {
-  const body = {
-    model,
-    messages: [{ role: 'user', content: prompt }],
-    temperature,
-  }
-  if (jsonFormat) {
-    body.response_format = { type: 'json_object' }
-  }
-
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey.trim()}`,
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(75000),
-  })
-
-  const data = await res.json()
-  if (!res.ok) {
-    const msg = data.error?.message || (Array.isArray(data) && data[0]?.error?.message) || `HTTP ${res.status}`
-    throw new Error(`${msg}`)
-  }
-
-  const content = data.choices?.[0]?.message?.content
-  if (!content) throw new Error('API returned empty message content')
-  return content
-}
-
-/** Main chat function with robust provider and model fallbacks */
+/** Backend-only model call. API keys are never sent by the browser. */
 async function chat(prompt, selectedModelId = 'auto', temperature = 0.2) {
   const cfg = getStoredConfig()
-  let targetProvider = 'auto'
-  let targetModel = ''
-
-  if (selectedModelId && selectedModelId !== 'auto') {
-    if (selectedModelId.startsWith('groq:')) {
-      targetProvider = 'groq'
-      targetModel = selectedModelId.replace('groq:', '')
-    } else if (selectedModelId.startsWith('gemini:')) {
-      targetProvider = 'gemini'
-      targetModel = selectedModelId.replace('gemini:', '')
-    } else if (selectedModelId.startsWith('openai:')) {
-      targetProvider = 'openai'
-      targetModel = selectedModelId.replace('openai:', '')
-    }
-  } else if (cfg.provider && cfg.provider !== 'auto') {
-    targetProvider = cfg.provider
-  }
-
-  // Build candidate order
-  const candidates = []
-
-  if (targetProvider === 'groq' || targetProvider === 'auto') {
-    if (cfg.groqKey) {
-      const groqModels = [targetModel || cfg.groqModel || 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b']
-      for (const m of [...new Set(groqModels)]) {
-        candidates.push({ provider: 'Groq', endpoint: PROVIDERS.groq.endpoint, key: cfg.groqKey, model: m })
-      }
-    }
-  }
-
-  if (targetProvider === 'gemini' || targetProvider === 'auto') {
-    if (cfg.geminiKey) {
-      const geminiModels = [targetModel || cfg.geminiModel || 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.8-flash']
-      for (const m of [...new Set(geminiModels)]) {
-        candidates.push({ provider: 'Gemini', endpoint: PROVIDERS.gemini.endpoint, key: cfg.geminiKey, model: m })
-      }
-    }
-  }
-
-  if (targetProvider === 'openai' || targetProvider === 'auto') {
-    if (cfg.openaiKey) {
-      const openaiModels = [targetModel || cfg.openaiModel || 'gpt-4o-mini', 'gpt-4o']
-      for (const m of [...new Set(openaiModels)]) {
-        candidates.push({ provider: 'OpenAI', endpoint: PROVIDERS.openai.endpoint, key: cfg.openaiKey, model: m })
-      }
-    }
-  }
-
-  const errors = []
-
-  // 1) Try client-side direct candidates
-  for (const c of candidates) {
-    try {
-      const text = await callDirect(c.endpoint, c.key, c.model, prompt, temperature, true)
-      if (text && text.trim()) {
-        return { res: text, model: `${c.provider} (${c.model})` }
-      }
-    } catch (e) {
-      console.warn(`Candidate ${c.provider} (${c.model}) failed:`, e.message)
-      errors.push(`${c.provider} (${c.model}): ${e.message}`)
-    }
-  }
-
-  // 2) Try backend /api/ai if client candidates all failed or no keys set
-  try {
-    const b = await aiBackend(prompt, temperature)
-    if (b?.text) return { res: b.text, model: `Backend: ${b.provider}` }
-    if (b?.error && !/not running/i.test(b.error)) errors.push(`Backend: ${b.error}`)
-  } catch (e) {
-    /* backend down, ignore */
-  }
-
-  if (candidates.length === 0) {
-    throw new Error('No AI API key found. Click "API Settings" in the header to enter your Groq, Gemini, or OpenAI API key.')
-  }
-
-  throw new Error(`All AI attempts failed:\n${errors.join('\n')}`)
+  const result = await aiBackend(prompt, temperature, selectedModelId, cfg.provider)
+  if (result?.text) return { res: result.text, model: result.provider }
+  throw new Error(result?.error || 'AI backend returned no response')
 }
 
 function parseJSON(raw) {
@@ -360,21 +165,16 @@ export async function optimizeResume(resume, jd, arg3, arg4 = [], arg5 = []) {
   let confirmed = []
 
   if (typeof arg3 === 'string') {
-    model = arg3
-    keywords = Array.isArray(arg4) ? arg4 : []
-    confirmed = Array.isArray(arg5) ? arg5 : []
+    model = arg3; keywords = Array.isArray(arg4) ? arg4 : []; confirmed = Array.isArray(arg5) ? arg5 : []
   } else if (Array.isArray(arg3)) {
-    keywords = arg3
-    confirmed = Array.isArray(arg4) ? arg4 : []
-    model = typeof arg5 === 'string' ? arg5 : 'auto'
+    keywords = arg3; confirmed = Array.isArray(arg4) ? arg4 : []; model = typeof arg5 === 'string' ? arg5 : 'auto'
   }
 
   const { res, model: used } = await chat(OPT_PROMPT(resume, jd, keywords, confirmed), model, 0.3)
   const data = parseJSON(res)
   const optimized = String(data.optimized_resume || '').replace(/\r/g, '').trim()
-  if (optimized.length < resume.trim().length * 0.4) {
+  if (optimized.length < resume.trim().length * 0.4)
     throw new Error('The AI returned a much shorter resume than yours. Please try again with another model.')
-  }
   const before = nums(resume)
   const newNumbers = [...nums(optimized)].filter((n) => !before.has(n))
   return {

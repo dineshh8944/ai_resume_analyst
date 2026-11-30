@@ -15,6 +15,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in settings.frontend_origin.split(",") if o.strip()],
+    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
     allow_credentials=False,
     allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["*"],
@@ -35,8 +36,8 @@ class VersionIn(BaseModel):
 class AIRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=40000)
     temperature: float = Field(default=0.2, ge=0, le=1)
-    api_key: Optional[str] = Field(default="")
-    provider: Optional[str] = Field(default="")
+    model: str = Field(default="auto", max_length=120)
+    provider: str = Field(default="auto", max_length=20)
 
 
 @app.post("/api/ai")
@@ -46,8 +47,8 @@ async def ai_endpoint(req: AIRequest):
         text, provider = await backup_ai.complete(
             req.prompt,
             req.temperature,
-            custom_key=req.api_key or "",
-            custom_provider=req.provider or ""
+            requested_model=req.model,
+            preferred_provider=req.provider,
         )
     except RuntimeError as e:
         raise HTTPException(503, str(e))

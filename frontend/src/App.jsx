@@ -2,11 +2,11 @@ import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import {
   Sparkles, UploadCloud, FileText, BriefcaseBusiness, CheckCircle2, AlertCircle, Lightbulb, MessageSquareText,
   LoaderCircle, Download, Undo2, RotateCcw, Plus, Wand2, ChevronDown, Check, Circle, TrendingUp, Copy, Zap, History, Trash2,
-  Key, Settings, X, Eye, EyeOff, ExternalLink,
+  Key, Settings, X,
 } from 'lucide-react'
 import {
-  MODELS, PROVIDERS, analyzeWithAI, optimizeResume, errText,
-  getStoredConfig, saveStoredConfig, resetStoredConfig, testProviderConnection,
+  MODELS, analyzeWithAI, optimizeResume, errText,
+  getStoredConfig, saveStoredConfig, resetStoredConfig,
 } from './lib/ai.js'
 import { backendHealth, saveVersion, listHistory, getVersion, deleteVersion } from './lib/api.js'
 import { extractLocalKeywords, matchResume, keywordRegex, structureChecks, addSkillToResume } from './lib/keywords.js'
@@ -72,7 +72,7 @@ export default function App() {
   const saved = useMemo(load, [])
   const [resume, setResume] = useState(saved.resume || '')
   const [job, setJob] = useState(saved.job || '')
-  const [model, setModel] = useState(saved.model || MODELS[0].id)
+  const [model, setModel] = useState(MODELS.some((entry) => entry.id === saved.model) ? saved.model : MODELS[0].id)
   const [autoAI, setAutoAI] = useState(false)
   const [ai, setAi] = useState(null)
   const [aiStale, setAiStale] = useState(false)
@@ -97,11 +97,26 @@ export default function App() {
   // API Settings Modal state
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [apiConfig, setApiConfig] = useState(getStoredConfig)
-  const [showKey, setShowKey] = useState({})
-  const [testStatus, setTestStatus] = useState({})
 
-  // ---- optional FastAPI/MongoDB backend: detect once, then load history
-  useEffect(() => { backendHealth().then((h) => { setBackend(h); if (h) listHistory().then((r) => setHist(r?.items || [])) }) }, [])
+  // ---- Detect the backend even if it starts after the page loads.
+  useEffect(() => {
+    let active = true
+    let wasConnected = false
+    let timer
+    const checkBackend = async () => {
+      const health = await backendHealth()
+      if (!active) return
+      setBackend(health)
+      if (health && !wasConnected) {
+        const result = await listHistory()
+        if (active) setHist(result?.items || [])
+      }
+      wasConnected = !!health
+      if (active) timer = setTimeout(checkBackend, 5000)
+    }
+    checkBackend()
+    return () => { active = false; clearTimeout(timer) }
+  }, [])
   const refreshHistory = () => backend && listHistory().then((r) => setHist(r?.items || []))
 
   // ---- persistence (best effort)
@@ -222,40 +237,23 @@ export default function App() {
   function resetAll() { setResume(original); setHistory([]); setBaseline(null); setAiStale(!!ai) }
 
   // ---- API Settings handlers
-  async function handleTestKey(providerId) {
-    const key = providerId === 'groq' ? apiConfig.groqKey
-      : providerId === 'gemini' ? apiConfig.geminiKey
-      : apiConfig.openaiKey
-    const modelId = providerId === 'groq' ? apiConfig.groqModel
-      : providerId === 'gemini' ? apiConfig.geminiModel
-      : apiConfig.openaiModel
-
-    setTestStatus((s) => ({ ...s, [providerId]: { loading: true } }))
-    const res = await testProviderConnection(providerId, key, modelId)
-    setTestStatus((s) => ({
-      ...s,
-      [providerId]: { loading: false, ok: res.success, message: res.success ? res.message : res.error },
-    }))
-  }
-
   function handleSaveSettings() {
     saveStoredConfig(apiConfig)
     setSettingsOpen(false)
-    flash('API settings & keys saved')
+    flash('AI provider preference saved')
   }
 
   function handleResetSettings() {
     const def = resetStoredConfig()
     setApiConfig(def)
-    setTestStatus({})
-    flash('Reset to defaults')
+    flash('Provider preference reset')
   }
 
   const activeProviderLabel = useMemo(() => {
-    if (model.startsWith('groq:')) return 'Groq'
+    if (model.startsWith('groq:'))   return 'Groq'
     if (model.startsWith('gemini:')) return 'Gemini'
     if (model.startsWith('openai:')) return 'OpenAI'
-    if (apiConfig.provider === 'groq') return 'Groq'
+    if (apiConfig.provider === 'groq')   return 'Groq'
     if (apiConfig.provider === 'gemini') return 'Gemini'
     if (apiConfig.provider === 'openai') return 'OpenAI'
     return 'Auto API'
@@ -277,8 +275,8 @@ export default function App() {
               {MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
             </select>
           </label>
-          <button className="badge-btn" onClick={() => setSettingsOpen(true)} title="Configure Groq, Gemini & OpenAI API Keys">
-            <span className="dot" />
+          <button className="badge-btn" onClick={() => setSettingsOpen(true)} title="View server-side AI providers">
+            <span className={`dot ${backend?.ai_providers?.length ? '' : 'warn'}`} />
             <span>{activeProviderLabel}</span>
             <Settings size={13} />
           </button>
@@ -289,7 +287,7 @@ export default function App() {
         <section className="hero">
           <span className="eyebrow"><Sparkles size={14} /> LIVE RESUME TAILORING</span>
           <h1>Edit your resume.<br /><em>Watch the match update.</em></h1>
-          <p>Upload your resume, paste a job description, and get keyword gaps plus AI rewrites. Powered directly by your Groq, Gemini, or OpenAI API keys.</p>
+          <p>Upload your resume, paste a job description, and get keyword gaps plus AI rewrites. AI requests run through your configured backend.</p>
         </section>
 
         <section className="workspace">
@@ -377,9 +375,12 @@ export default function App() {
               <input type="checkbox" checked={autoAI} onChange={(e) => setAutoAI(e.target.checked)} />
               Auto re-run AI a few seconds after I stop typing <span className="muted">(uses your API quota)</span>
             </label>
-            {(!apiConfig.groqKey && !apiConfig.geminiKey && !apiConfig.openaiKey) && (
+            {(!backend || !backend.ai_providers?.length) && (
               <div className="notice">
-                <Key size={15} /> No API keys set. Click <button className="text-link" onClick={() => setSettingsOpen(true)}>API Settings</button> to configure Groq, Gemini, or OpenAI.
+                <Key size={15} /> {!backend
+                  ? <>AI backend is not running. Start it and add provider keys to <code>backend/.env</code>.</>
+                  : <>No AI provider configured. Add a provider key to <code>backend/.env</code> and restart the backend.</>}
+                {' '}<button className="text-link" onClick={() => setSettingsOpen(true)}>Provider status</button>
               </div>
             )}
             {error && <div className="error"><AlertCircle size={16} />{error}</div>}
@@ -527,221 +528,62 @@ export default function App() {
         </section>
       </main>
 
-      {/* ---------- API Settings Modal ---------- */}
+      {/* ---------- AI Provider Status ---------- */}
       {settingsOpen && (
         <div className="modal-backdrop" onClick={() => setSettingsOpen(false)}>
           <div className="modal-box" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
-              <h2><Key size={18} /> API Keys &amp; Models</h2>
+              <h2><Key size={18} /> AI Provider Settings</h2>
               <button className="btn-icon" onClick={() => setSettingsOpen(false)} aria-label="Close"><X size={18} /></button>
             </div>
 
             <div className="modal-body">
               <div>
-                <label className="field-label">Active Provider Strategy</label>
+                <label className="field-label">Provider strategy</label>
                 <div className="radio-group">
                   {[
                     ['auto', 'Auto (Best)'],
                     ['groq', 'Groq'],
                     ['gemini', 'Gemini'],
                     ['openai', 'OpenAI'],
-                  ].map(([pId, label]) => (
+                  ].map(([provider, label]) => (
                     <button
-                      key={pId}
+                      key={provider}
                       type="button"
-                      className={`radio-pill ${apiConfig.provider === pId ? 'selected' : ''}`}
-                      onClick={() => setApiConfig((c) => ({ ...c, provider: pId }))}
+                      className={`radio-pill ${apiConfig.provider === provider ? 'selected' : ''}`}
+                      onClick={() => setApiConfig((config) => ({ ...config, provider }))}
                     >
-                      {apiConfig.provider === pId && <Check size={14} />} {label}
+                      {apiConfig.provider === provider && <Check size={14} />} {label}
                     </button>
                   ))}
                 </div>
-                <p className="muted small-text">Auto automatically tries the fastest working API (Groq &rarr; Gemini &rarr; OpenAI) with seamless fallback.</p>
+                <p className="muted small-text">Provider keys are read only by the backend and are never stored in or sent from this browser.</p>
               </div>
 
-              {/* GROQ */}
-              <div className={`provider-card ${apiConfig.provider === 'groq' ? 'active-target' : ''}`}>
-                <div className="provider-header">
-                  <div className="provider-title">
-                    <span>Groq</span>
-                    <span className="provider-tag free">Ultra Fast / Free Tier</span>
+              {['Groq', 'Gemini', 'OpenAI'].map((provider) => {
+                const configured = backend?.ai_providers?.includes(provider)
+                return (
+                  <div className={`provider-card ${apiConfig.provider.toLowerCase() === provider.toLowerCase() ? 'active-target' : ''}`} key={provider}>
+                    <div className="provider-header">
+                      <div className="provider-title"><span>{provider === 'Gemini' ? 'Google Gemini' : provider}</span></div>
+                      <span className={`provider-tag ${configured ? 'free' : 'paid'}`}>
+                        {configured ? 'Configured on backend' : 'Not configured'}
+                      </span>
+                    </div>
                   </div>
-                  <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer" className="text-link" style={{ padding: 0 }}>
-                    Get Groq Key <ExternalLink size={12} />
-                  </a>
-                </div>
+                )
+              })}
 
-                <div>
-                  <div className="field-label">API Key</div>
-                  <div className="input-with-action">
-                    <input
-                      type={showKey.groq ? 'text' : 'password'}
-                      placeholder="gsk_..."
-                      value={apiConfig.groqKey}
-                      onChange={(e) => setApiConfig((c) => ({ ...c, groqKey: e.target.value }))}
-                    />
-                    <button type="button" className="input-action-btn" onClick={() => setShowKey((s) => ({ ...s, groq: !s.groq }))}>
-                      {showKey.groq ? <EyeOff size={14} /> : <Eye size={14} />}
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="field-label">Model</div>
-                  <select
-                    className="select-clean"
-                    value={apiConfig.groqModel}
-                    onChange={(e) => setApiConfig((c) => ({ ...c, groqModel: e.target.value }))}
-                  >
-                    {PROVIDERS.groq.models.map((m) => (
-                      <option key={m.id} value={m.id}>{m.label} ({m.note})</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="test-row">
-                  <button
-                    type="button"
-                    className="btn ghost small"
-                    onClick={() => handleTestKey('groq')}
-                    disabled={testStatus.groq?.loading || !apiConfig.groqKey}
-                  >
-                    {testStatus.groq?.loading ? <LoaderCircle className="spin" size={13} /> : <Check size={13} />} Test Groq
-                  </button>
-                  {testStatus.groq && !testStatus.groq.loading && (
-                    <span className={`test-feedback ${testStatus.groq.ok ? 'ok' : 'err'}`}>
-                      {testStatus.groq.ok ? '✓ Working!' : `✗ ${testStatus.groq.message}`}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* GEMINI */}
-              <div className={`provider-card ${apiConfig.provider === 'gemini' ? 'active-target' : ''}`}>
-                <div className="provider-header">
-                  <div className="provider-title">
-                    <span>Google Gemini</span>
-                    <span className="provider-tag free">High Quality / AI Studio</span>
-                  </div>
-                  <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="text-link" style={{ padding: 0 }}>
-                    Get Gemini Key <ExternalLink size={12} />
-                  </a>
-                </div>
-
-                <div>
-                  <div className="field-label">API Key</div>
-                  <div className="input-with-action">
-                    <input
-                      type={showKey.gemini ? 'text' : 'password'}
-                      placeholder="AIzaSy... or AQ..."
-                      value={apiConfig.geminiKey}
-                      onChange={(e) => setApiConfig((c) => ({ ...c, geminiKey: e.target.value }))}
-                    />
-                    <button type="button" className="input-action-btn" onClick={() => setShowKey((s) => ({ ...s, gemini: !s.gemini }))}>
-                      {showKey.gemini ? <EyeOff size={14} /> : <Eye size={14} />}
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="field-label">Model</div>
-                  <select
-                    className="select-clean"
-                    value={apiConfig.geminiModel}
-                    onChange={(e) => setApiConfig((c) => ({ ...c, geminiModel: e.target.value }))}
-                  >
-                    {PROVIDERS.gemini.models.map((m) => (
-                      <option key={m.id} value={m.id}>{m.label} ({m.note})</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="test-row">
-                  <button
-                    type="button"
-                    className="btn ghost small"
-                    onClick={() => handleTestKey('gemini')}
-                    disabled={testStatus.gemini?.loading || !apiConfig.geminiKey}
-                  >
-                    {testStatus.gemini?.loading ? <LoaderCircle className="spin" size={13} /> : <Check size={13} />} Test Gemini
-                  </button>
-                  {testStatus.gemini && !testStatus.gemini.loading && (
-                    <span className={`test-feedback ${testStatus.gemini.ok ? 'ok' : 'err'}`}>
-                      {testStatus.gemini.ok ? '✓ Working!' : `✗ ${testStatus.gemini.message}`}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* OPENAI */}
-              <div className={`provider-card ${apiConfig.provider === 'openai' ? 'active-target' : ''}`}>
-                <div className="provider-header">
-                  <div className="provider-title">
-                    <span>OpenAI</span>
-                    <span className="provider-tag paid">Paid / Requires Credit</span>
-                  </div>
-                  <a href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer" className="text-link" style={{ padding: 0 }}>
-                    Get OpenAI Key <ExternalLink size={12} />
-                  </a>
-                </div>
-
-                <div>
-                  <div className="field-label">API Key</div>
-                  <div className="input-with-action">
-                    <input
-                      type={showKey.openai ? 'text' : 'password'}
-                      placeholder="sk-..."
-                      value={apiConfig.openaiKey}
-                      onChange={(e) => setApiConfig((c) => ({ ...c, openaiKey: e.target.value }))}
-                    />
-                    <button type="button" className="input-action-btn" onClick={() => setShowKey((s) => ({ ...s, openai: !s.openai }))}>
-                      {showKey.openai ? <EyeOff size={14} /> : <Eye size={14} />}
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="field-label">Model</div>
-                  <select
-                    className="select-clean"
-                    value={apiConfig.openaiModel}
-                    onChange={(e) => setApiConfig((c) => ({ ...c, openaiModel: e.target.value }))}
-                  >
-                    {PROVIDERS.openai.models.map((m) => (
-                      <option key={m.id} value={m.id}>{m.label} ({m.note})</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="test-row">
-                  <button
-                    type="button"
-                    className="btn ghost small"
-                    onClick={() => handleTestKey('openai')}
-                    disabled={testStatus.openai?.loading || !apiConfig.openaiKey}
-                  >
-                    {testStatus.openai?.loading ? <LoaderCircle className="spin" size={13} /> : <Check size={13} />} Test OpenAI
-                  </button>
-                  {testStatus.openai && !testStatus.openai.loading && (
-                    <span className={`test-feedback ${testStatus.openai.ok ? 'ok' : 'err'}`}>
-                      {testStatus.openai.ok ? '✓ Working!' : `✗ ${testStatus.openai.message}`}
-                    </span>
-                  )}
-                </div>
-              </div>
+              <p className="muted small-text">
+                Add keys as <code>GROQ_API_KEY</code>, <code>GEMINI_API_KEY</code>, or <code>OPENAI_API_KEY</code> in <code>backend/.env</code>, then restart the backend.
+              </p>
             </div>
 
             <div className="modal-foot">
-              <button type="button" className="btn ghost small" onClick={handleResetSettings}>
-                Reset to Defaults
-              </button>
+              <button type="button" className="btn ghost small" onClick={handleResetSettings}>Reset to Defaults</button>
               <div className="row-gap">
-                <button type="button" className="btn ghost small" onClick={() => setSettingsOpen(false)}>
-                  Cancel
-                </button>
-                <button type="button" className="btn primary small" onClick={handleSaveSettings}>
-                  Save Settings
-                </button>
+                <button type="button" className="btn ghost small" onClick={() => setSettingsOpen(false)}>Cancel</button>
+                <button type="button" className="btn primary small" onClick={handleSaveSettings}>Save Settings</button>
               </div>
             </div>
           </div>
@@ -749,7 +591,7 @@ export default function App() {
       )}
 
       {toast && <div className="toast" role="status">{toast}</div>}
-      <footer><span>ResumeMatch AI</span><span>React &middot; Groq, Gemini &amp; OpenAI Direct APIs &middot; Fully client-side</span></footer>
+      <footer><span>ResumeMatch AI</span><span>React &middot; Groq, Gemini &amp; OpenAI via backend</span></footer>
     </div>
   )
 }
